@@ -1,8 +1,12 @@
 
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-export default async function ProtectedPage() {
+async function ProtectedPageContent(): Promise<React.ReactNode> {
+  await connection();
+
   const supabase = await createClient();
 
   const {
@@ -15,4 +19,12 @@ export default async function ProtectedPage() {
   }
 
   redirect("/");
+}
+
+export default function ProtectedPage() {
+  return (
+    <Suspense fallback={<p>Checking your session...</p>}>
+      <ProtectedPageContent />
+    </Suspense>
+  );
 }
