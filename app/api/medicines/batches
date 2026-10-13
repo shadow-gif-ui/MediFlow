@@ -1,0 +1,167 @@
+
+import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+
+export async function POST(request: Request) {
+  try {
+    const supabase = await createClient();
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Please sign in before adding stock." },
+        { status: 401 }
+      );
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("pharmacy_id")
+      .eq("user_id", user.id)
+      .single();
+
+    if (profileError || !profile?.pharmacy_id) {
+      return NextResponse.json(
+        { error: "Your pharmacy profile could not be found." },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+
+    const medicineId =
+      typeof body.medicine_id === "string"
+        ? body.medicine_id.trim()
+        : "";
+
+    const batchNumber =
+      typeof body.batch_number === "string"
+        ? body.batch_number.trim()
+        : "";
+
+    const quantity = body.quantity;
+    const purchasePrice = body.purchase_price;
+    const expiryDate =
+      typeof body.expiry_date === "string"
+        ? body.expiry_date.trim()
+        : "";
+
+    if (!medicineId || !batchNumber || !expiryDate) {
+      return NextResponse.json(
+        { error: "Medicine, batch number, and expiry date are required." },
+        { status: 400 }
+      );
+    }
+
+    if (batchNumber.length > 100) {
+      return NextResponse.json(
+        { error: "Batch number must be 100 characters or fewer." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity <= 0
+    ) {
+      return NextResponse.json(
+        { error: "Quantity must be a positive whole number." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      typeof purchasePrice !== "number" ||
+      !Number.isFinite(purchasePrice) ||
+      purchasePrice < 0
+    ) {
+      return NextResponse.json(
+        { error: "Enter a valid purchase price." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) ||
+      !Number.isFinite(Date.parse(`${expiryDate}T00:00:00Z`)) ||
+      new Date(`${expiryDate}T00:00:00Z`).toISOString().slice(0, 10) !== expiryDate
+    ) {
+      return NextResponse.json(
+        { error: "Enter a valid expiry date." },
+        { status: 400 }
+      );
+    }
+
+    // Confirm that the medicine belongs to this user's pharmacy.
+    const { data: medicine, error: medicineError } = await supabase
+      .from("medicines")
+      .select("id")
+      .eq("id", medicineId)
+      .eq("pharmacy_id", profile.pharmacy_id)
+      .maybeSingle();
+
+    if (medicineError) {
+      return NextResponse.json(
+        { error: "Could not verify the selected medicine." },
+        { status: 500 }
+      );
+    }
+
+    if (!medicine) {
+      return NextResponse.json(
+        { error: "The selected medicine was not found in your pharmacy." },
+        { status: 404 }
+      );
+    }
+
+    const { data: batch, error: insertError } = await supabase
+      .from("medicine_batches")
+      .insert({
+        pharmacy_id: profile.pharmacy_id,
+        medicine_id: medicine.id,
+        batch_number: batchNumber,
+        quantity,
+        purchase_price: purchasePrice,
+        expiry_date: expiryDate,
+      })
+      .select(
+        "id, medicine_id, batch_number, quantity, purchase_price, expiry_date"
+      )
+      .single();
+
+    if (insertError) {
+      if (insertError.code === "23505") {
+        return NextResponse.json(
+          {
+            error:
+              "This batch number already exists for this medicine. Use a different batch number.",
+          },
+          { status: 409 }
+        );
+      }
+
+      console.error("Stock batch insert failed:", insertError.message);
+
+      return NextResponse.json(
+        {
+          error:
+            "Could not save the stock batch. Check your database policies and required columns.",
+        },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ batch }, { status: 201 });
+  } catch (error) {
+    console.error("Stock batch API error:", error);
+
+    return NextResponse.json(
+      { error: "An unexpected error occurred while adding stock." },
+      { status: 500 }
+    );
+  }
+}
