@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 const PAYMENT_METHODS = ["cash", "card", "upi", "other"] as const;
@@ -138,6 +138,8 @@ export async function POST(request: Request) {
 
 // Retrieve recent sales for the signed-in user's pharmacy.
 export async function GET() {
+  await connection();
+
   try {
     const supabase = await createClient();
 
