@@ -47,13 +47,26 @@ export async function updateSession(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const user = data?.claims;
 
-  if (
-    request.nextUrl.pathname !== "/" &&
-    !user &&
-    !request.nextUrl.pathname.startsWith("/login") &&
-    !request.nextUrl.pathname.startsWith("/auth")
-  ) {
-    // no user, potentially respond by redirecting the user to the login page
+  const path = request.nextUrl.pathname;
+
+  if (path !== "/" && !user && !path.startsWith("/auth")) {
+    // Signed-out API calls get a JSON 401 instead of an HTML redirect,
+    // so the dashboard components can show a proper "please sign in" message.
+    if (path.startsWith("/api") || path === "/dashboard-data") {
+      const unauthorized = NextResponse.json(
+        { error: "Please sign in." },
+        { status: 401 },
+      );
+
+      // Keep any refreshed session cookies on the response.
+      supabaseResponse.cookies
+        .getAll()
+        .forEach((cookie) => unauthorized.cookies.set(cookie));
+
+      return unauthorized;
+    }
+
+    // Signed-out page visits go to the login page.
     const url = request.nextUrl.clone();
     url.pathname = "/auth/login";
     return NextResponse.redirect(url);
