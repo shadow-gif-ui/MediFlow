@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import AddStockForm from "@/components/add-stock-form";
 import SalesBilling from "@/components/sales-billing";
 import BatchesAlerts from "@/components/batches-alerts";
+import TeamManagement from "@/components/team-management";
 
 type Medicine = {
   id: string;
@@ -443,6 +444,7 @@ export default function MediFlowDashboard() {
     "Sales & Billing",
     "Suppliers",
     "Reports",
+    "Team",
   ];
 
   return (
@@ -782,6 +784,7 @@ export default function MediFlowDashboard() {
 
           {activePage === "Suppliers" && <SuppliersManagement />}
           {activePage === "Batches & Alerts" && <BatchesAlerts />}
+          {activePage === "Team" && <TeamManagement />}
           {activePage === "Reports" && <ReportsAnalytics />}
           {activePage === "Sales & Billing" && <SalesBilling />}
         </div>
