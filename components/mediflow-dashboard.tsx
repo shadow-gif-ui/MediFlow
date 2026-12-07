@@ -6,6 +6,7 @@ import SuppliersManagement from "@/components/suppliers-management";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import AddStockForm from "@/components/add-stock-form";
 import SalesBilling from "@/components/sales-billing";
+import BatchesAlerts from "@/components/batches-alerts";
 
 type Medicine = {
   id: string;
@@ -438,6 +439,7 @@ export default function MediFlowDashboard() {
   const navItems = [
     "Dashboard",
     "Inventory",
+    "Batches & Alerts",
     "Sales & Billing",
     "Suppliers",
     "Reports",
@@ -779,6 +781,7 @@ export default function MediFlowDashboard() {
           )}
 
           {activePage === "Suppliers" && <SuppliersManagement />}
+          {activePage === "Batches & Alerts" && <BatchesAlerts />}
           {activePage === "Reports" && <ReportsAnalytics />}
           {activePage === "Sales & Billing" && <SalesBilling />}
         </div>

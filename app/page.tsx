@@ -18,6 +18,17 @@ async function AuthenticatedHome() {
     redirect("/auth/login");
   }
 
+  // Signed in but no pharmacy yet: finish onboarding first.
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("pharmacy_id")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!profileError && !profile?.pharmacy_id) {
+    redirect("/onboarding");
+  }
+
   return <MediFlowDashboard />;
 }
 
