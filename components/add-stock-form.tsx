@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 type MedicineOption = {
@@ -20,6 +20,7 @@ type StockForm = {
   quantity: string;
   purchase_price: string;
   expiry_date: string;
+  supplier_id: string;
 };
 
 const initialForm: StockForm = {
@@ -28,6 +29,7 @@ const initialForm: StockForm = {
   quantity: "",
   purchase_price: "",
   expiry_date: "",
+  supplier_id: "",
 };
 
 export default function AddStockForm({
@@ -39,6 +41,32 @@ export default function AddStockForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [suppliers, setSuppliers] = useState<
+    { id: string; name: string }[]
+  >([]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const response = await fetch("/api/suppliers");
+        const data = await response.json();
+
+        if (!cancelled && response.ok) {
+          setSuppliers(data.suppliers ?? []);
+        }
+      } catch {
+        // The supplier list is optional; stock can still be saved without it.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,6 +119,7 @@ export default function AddStockForm({
           quantity,
           purchase_price: purchasePrice,
           expiry_date: form.expiry_date,
+          supplier_id: form.supplier_id || null,
         }),
       });
 
@@ -247,6 +276,33 @@ export default function AddStockForm({
                     placeholder="e.g. PCM-2026-01"
                     className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
                   />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="stock-supplier"
+                    className="mb-1.5 block text-sm font-medium"
+                  >
+                    Supplier (optional)
+                  </label>
+                  <select
+                    id="stock-supplier"
+                    value={form.supplier_id}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        supplier_id: event.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
+                  >
+                    <option value="">No supplier</option>
+                    {suppliers.map((supplier) => (
+                      <option key={supplier.id} value={supplier.id}>
+                        {supplier.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">

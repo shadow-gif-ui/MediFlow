@@ -21,6 +21,7 @@ const emptyForm = {
 
 export default function SuppliersManagement() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [isOwner, setIsOwner] = useState(false);
   const [search, setSearch] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -43,6 +44,7 @@ export default function SuppliersManagement() {
       }
 
       setSuppliers(data.suppliers ?? []);
+      setIsOwner(data.role === "owner");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not load suppliers."
@@ -174,6 +176,7 @@ export default function SuppliersManagement() {
 
         <button
           onClick={startAdd}
+          hidden={!isOwner}
           className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
         >
           + Add Supplier
@@ -333,7 +336,7 @@ export default function SuppliersManagement() {
                   <th className="px-4 py-3 font-semibold">Phone</th>
                   <th className="px-4 py-3 font-semibold">Email</th>
                   <th className="px-4 py-3 font-semibold">Address</th>
-                  <th className="px-4 py-3 font-semibold">Actions</th>
+                  <th className="px-4 py-3 font-semibold">{isOwner ? "Actions" : ""}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -355,12 +358,14 @@ export default function SuppliersManagement() {
                       <div className="flex gap-3">
                         <button
                           onClick={() => startEdit(supplier)}
+                          hidden={!isOwner}
                           className="font-medium text-blue-600 hover:underline"
                         >
                           Edit
                         </button>
                         <button
                           onClick={() => void deleteSupplier(supplier)}
+                          hidden={!isOwner}
                           className="font-medium text-red-600 hover:underline"
                         >
                           Delete

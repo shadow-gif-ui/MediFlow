@@ -1,53 +1,103 @@
-
-import { NextResponse } from "next/server";
+import { NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { getPharmacyContext } from "@/lib/auth/pharmacy";
+
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const FIELDS = "id, name, phone, email, address, created_at";
+const OWNER_ONLY = "Only the pharmacy owner can manage suppliers.";
+
+type SupplierInput = {
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+};
+
+function parseSupplier(
+  body: Record<string, unknown>
+): { ok: true; value: SupplierInput } | { ok: false; error: string } {
+  const text = (value: unknown) =>
+    typeof value === "string" ? value.trim() : "";
+
+  const name = text(body.name);
+  const phone = text(body.phone);
+  const email = text(body.email);
+  const address = text(body.address);
+
+  if (!name) {
+    return { ok: false, error: "Supplier name is required." };
+  }
+
+  if (
+    name.length > 150 ||
+    phone.length > 30 ||
+    email.length > 254 ||
+    address.length > 1000
+  ) {
+    return { ok: false, error: "One or more supplier fields are too long." };
+  }
+
+  if (email && !EMAIL.test(email)) {
+    return { ok: false, error: "Enter a valid email address." };
+  }
+
+  return {
+    ok: true,
+    value: {
+      name,
+      phone: phone || null,
+      email: email || null,
+      address: address || null,
+    },
+  };
+}
+
+async function readBody(
+  request: Request
+): Promise<Record<string, unknown> | null> {
+  try {
+    const body = await request.json();
+
+    return body && typeof body === "object"
+      ? (body as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function GET() {
+  await connection();
+
   try {
     const supabase = await createClient();
+    const ctx = await getPharmacyContext(supabase);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json(
-        { error: "Please sign in again." },
-        { status: 401 }
-      );
-    }
-
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("pharmacy_id")
-      .eq("user_id", user.id)
-      .single();
-
-    if (profileError || !profile?.pharmacy_id) {
-      return NextResponse.json(
-        { error: "Pharmacy profile not found." },
-        { status: 403 }
-      );
+    if (!ctx.ok) {
+      return NextResponse.json({ error: ctx.error }, { status: ctx.status });
     }
 
     const { data: suppliers, error } = await supabase
       .from("suppliers")
-      .select("id, name, phone, email, address, created_at")
-      .eq("pharmacy_id", profile.pharmacy_id)
+      .select(FIELDS)
+      .eq("pharmacy_id", ctx.pharmacyId)
       .order("name", { ascending: true });
 
     if (error) {
       console.error("Supplier fetch failed:", error.message);
+
       return NextResponse.json(
         { error: "Could not load suppliers." },
         { status: 500 }
       );
     }
 
-    return NextResponse.json({ suppliers });
+    return NextResponse.json({ suppliers: suppliers ?? [], role: ctx.role });
   } catch (error) {
     console.error("Suppliers GET error:", error);
+
     return NextResponse.json(
       { error: "Unexpected server error." },
       { status: 500 }
@@ -58,87 +108,42 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const supabase = await createClient();
+    const ctx = await getPharmacyContext(supabase);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json(
-        { error: "Please sign in again." },
-        { status: 401 }
-      );
+    if (!ctx.ok) {
+      return NextResponse.json({ error: ctx.error }, { status: ctx.status });
     }
 
-    const body = await request.json();
+    if (ctx.role !== "owner") {
+      return NextResponse.json({ error: OWNER_ONLY }, { status: 403 });
+    }
 
-    const name =
-      typeof body.name === "string" ? body.name.trim() : "";
+    const body = await readBody(request);
 
-    const phone =
-      typeof body.phone === "string" ? body.phone.trim() : "";
-
-    const email =
-      typeof body.email === "string" ? body.email.trim() : "";
-
-    const address =
-      typeof body.address === "string" ? body.address.trim() : "";
-
-    if (!name) {
+    if (!body) {
       return NextResponse.json(
-        { error: "Supplier name is required." },
+        { error: "Invalid JSON request." },
         { status: 400 }
       );
     }
 
-    if (name.length > 150 || phone.length > 30 ||
-        email.length > 254 || address.length > 1000) {
-      return NextResponse.json(
-        { error: "One or more supplier fields are too long." },
-        { status: 400 }
-      );
-    }
+    const parsed = parseSupplier(body);
 
-    if (
-      email &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    ) {
-      return NextResponse.json(
-        { error: "Enter a valid email address." },
-        { status: 400 }
-      );
-    }
-
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("pharmacy_id")
-      .eq("user_id", user.id)
-      .single();
-
-    if (profileError || !profile?.pharmacy_id) {
-      return NextResponse.json(
-        { error: "Pharmacy profile not found." },
-        { status: 403 }
-      );
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
 
     const { data: supplier, error } = await supabase
       .from("suppliers")
-      .insert({
-        pharmacy_id: profile.pharmacy_id,
-        name,
-        phone: phone || null,
-        email: email || null,
-        address: address || null,
-      })
-      .select("id, name, phone, email, address, created_at")
+      .insert({ pharmacy_id: ctx.pharmacyId, ...parsed.value })
+      .select(FIELDS)
       .single();
 
     if (error) {
       console.error("Supplier insert failed:", error.message);
+
       return NextResponse.json(
-        { error: "Could not save the supplier. Check database permissions." },
+        { error: "Could not save the supplier." },
         { status: 500 }
       );
     }
@@ -146,6 +151,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ supplier }, { status: 201 });
   } catch (error) {
     console.error("Suppliers POST error:", error);
+
     return NextResponse.json(
       { error: "Unexpected server error." },
       { status: 500 }
@@ -156,128 +162,135 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const supabase = await createClient();
+    const ctx = await getPharmacyContext(supabase);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    if (!ctx.ok) {
+      return NextResponse.json({ error: ctx.error }, { status: ctx.status });
     }
 
-    const body = await request.json();
+    if (ctx.role !== "owner") {
+      return NextResponse.json({ error: OWNER_ONLY }, { status: 403 });
+    }
+
+    const body = await readBody(request);
+
+    if (!body) {
+      return NextResponse.json(
+        { error: "Invalid JSON request." },
+        { status: 400 }
+      );
+    }
+
     const id = typeof body.id === "string" ? body.id : "";
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-    const email = typeof body.email === "string" ? body.email.trim() : "";
-    const address = typeof body.address === "string" ? body.address.trim() : "";
 
-    if (!id || !name) {
-      return NextResponse.json({ error: "Supplier ID and name are required." }, { status: 400 });
+    if (!UUID.test(id)) {
+      return NextResponse.json(
+        { error: "A valid supplier ID is required." },
+        { status: 400 }
+      );
     }
 
-    if (
-      name.length > 150 || phone.length > 30 ||
-      email.length > 254 || address.length > 1000 ||
-      (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-    ) {
-      return NextResponse.json({ error: "Please check the supplier details." }, { status: 400 });
-    }
+    const parsed = parseSupplier(body);
 
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("pharmacy_id")
-      .eq("user_id", user.id)
-      .single();
-
-    if (profileError || !profile?.pharmacy_id) {
-      return NextResponse.json({ error: "Pharmacy profile not found." }, { status: 403 });
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
 
     const { data: supplier, error } = await supabase
       .from("suppliers")
-      .update({
-        name,
-        phone: phone || null,
-        email: email || null,
-        address: address || null,
-      })
+      .update(parsed.value)
       .eq("id", id)
-      .eq("pharmacy_id", profile.pharmacy_id)
-      .select("id, name, phone, email, address, created_at")
+      .eq("pharmacy_id", ctx.pharmacyId)
+      .select(FIELDS)
       .maybeSingle();
 
     if (error) {
       console.error("Supplier update failed:", error.message);
-      return NextResponse.json({ error: "Could not update supplier." }, { status: 500 });
+
+      return NextResponse.json(
+        { error: "Could not update supplier." },
+        { status: 500 }
+      );
     }
 
     if (!supplier) {
-      return NextResponse.json({ error: "Supplier not found." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Supplier not found." },
+        { status: 404 }
+      );
     }
 
     return NextResponse.json({ supplier });
   } catch (error) {
     console.error("Supplier PATCH error:", error);
-    return NextResponse.json({ error: "Unexpected server error." }, { status: 500 });
+
+    return NextResponse.json(
+      { error: "Unexpected server error." },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE(request: Request) {
   try {
     const supabase = await createClient();
+    const ctx = await getPharmacyContext(supabase);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    if (!ctx.ok) {
+      return NextResponse.json({ error: ctx.error }, { status: ctx.status });
     }
 
-    const body = await request.json();
-    const id = typeof body.id === "string" ? body.id : "";
-
-    if (!id) {
-      return NextResponse.json({ error: "Supplier ID is required." }, { status: 400 });
+    if (ctx.role !== "owner") {
+      return NextResponse.json({ error: OWNER_ONLY }, { status: 403 });
     }
 
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("pharmacy_id")
-      .eq("user_id", user.id)
-      .single();
+    const body = await readBody(request);
+    const id = typeof body?.id === "string" ? body.id : "";
 
-    if (profileError || !profile?.pharmacy_id) {
-      return NextResponse.json({ error: "Pharmacy profile not found." }, { status: 403 });
+    if (!UUID.test(id)) {
+      return NextResponse.json(
+        { error: "A valid supplier ID is required." },
+        { status: 400 }
+      );
     }
 
     const { data: supplier, error } = await supabase
       .from("suppliers")
       .delete()
       .eq("id", id)
-      .eq("pharmacy_id", profile.pharmacy_id)
+      .eq("pharmacy_id", ctx.pharmacyId)
       .select("id")
       .maybeSingle();
 
     if (error) {
       console.error("Supplier delete failed:", error.message);
+
+      // 23503 = still referenced by stock batches.
       return NextResponse.json(
-        { error: "Could not delete supplier. It may be linked to existing stock batches." },
-        { status: 409 }
+        {
+          error:
+            error.code === "23503"
+              ? "Could not delete supplier. It is linked to existing stock batches."
+              : "Could not delete supplier.",
+        },
+        { status: error.code === "23503" ? 409 : 500 }
       );
     }
 
     if (!supplier) {
-      return NextResponse.json({ error: "Supplier not found." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Supplier not found." },
+        { status: 404 }
+      );
     }
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Supplier DELETE error:", error);
-    return NextResponse.json({ error: "Unexpected server error." }, { status: 500 });
+
+    return NextResponse.json(
+      { error: "Unexpected server error." },
+      { status: 500 }
+    );
   }
 }
-
